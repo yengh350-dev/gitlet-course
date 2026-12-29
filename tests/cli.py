@@ -95,6 +95,13 @@ class Gitlet(unittest.TestCase):
         self.g('add', 'new')
         self.g('rm', 'new')
         self.assertTrue((self.a/'new').exists())
+        self.record('v2')
+        (self.a/'x').write_text('staged')
+        self.g('add', 'x')
+        (self.a/'x').write_text('private')
+        self.g('rm', 'x', bad='Local modification')
+        self.assertEqual((self.a/'x').read_text(), 'private')
+        self.assertIn('Staged Files ===\nx', self.g('status'))
 
     def test_find_reset_prefix(self):
         a = self.record('a')
@@ -171,6 +178,7 @@ class Gitlet(unittest.TestCase):
         (self.a/'z').write_text('private')
         self.g('checkout', 'master', bad='untracked')
         self.assertFalse((self.a/'a').exists())
+        self.assertEqual((self.a/'z').read_text(), 'private')
         self.assertIn('*dev', self.g('status'))
         (self.a/'z').unlink()
         self.g('checkout', 'master')
