@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gitlet · 一张课表的两条修改记录</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f7f6f0;color:#182f34;font:16px/1.6 "PingFang SC","Microsoft YaHei",sans-serif}
+main{width:min(94%,1220px);margin:0 auto 24px}
+header,nav,.row,.controls{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{height:72px;border-bottom:1px solid #b4bfba}header b{font:bold 27px Georgia}header em{font:15px Menlo,monospace;color:#477469}
+button{font:inherit;background:none;color:inherit;cursor:pointer;border:0}button:hover,button:focus-visible{color:#b3431a;background:#f3e5d5}
+nav{gap:0;margin-top:16px}nav button{flex:1;text-align:left;padding:8px;border-top:3px solid #daddd6;color:#556761;font-weight:600}
+nav button[aria-current=true]{border-color:#be4e23;color:#a03912}small{font:13px Menlo,monospace;margin-right:10px}
+h1{font-size:clamp(26px,3vw,38px);letter-spacing:-.04em;margin:18px 0 4px}
+p{margin:0 0 20px;color:#3d5350;max-width:880px;font-size:17px}
+h2{font-size:17px;margin:0}section{display:grid;grid-template-columns:1.06fr 1fr;gap:18px}
+article,aside{border:1px solid #ccd5cc;padding:18px 21px;background:#fffefa;border-radius:10px;min-width:0}
+.row span{font-size:14px;color:#50625c}svg{width:100%;display:block;margin:6px 0}
+g[role]{cursor:pointer}g[role]:hover rect,g[role]:focus rect{stroke:#d35624;stroke-width:3}
+code,pre{font:15px/1.58 Menlo,monospace}
+#tree,.refs{padding-top:10px;border-top:1px solid #d5dbd5;font-size:15px}
+#tree{min-height:90px}.refs{margin-top:6px}#tree b{color:#a84117}
+aside{background:#132f33;color:#fff;border-color:#132f33;display:flex;flex-direction:column}
+aside .row span{color:#accac7}pre{white-space:pre-wrap;overflow-wrap:anywhere;flex:1;margin:18px 0;min-height:200px}
+pre b{color:#88ddc8}pre i{font-style:normal;color:#fbbc8a}
+.disk{border-top:1px solid #456165;padding-top:12px}.disk code{display:block;color:#c0ebe2}
+.controls{margin-top:17px}.controls button{border:1px solid #a5b2ad;border-radius:6px;padding:9px 22px;font-weight:bold}
+.controls button:last-child{background:#116452;color:white;border-color:#116452}.controls button:disabled{opacity:.45;cursor:default}
+.controls span{font-size:14px;color:#576863}
+@media(max-width:870px){section{grid-template-columns:1fr}nav button{text-align:center;font-size:14px}small{display:block;margin:0}header em,.controls span{display:none}.row{flex-wrap:wrap}article,aside{padding:14px}pre{min-height:0}code,pre{font-size:13px}header{height:56px}}
+@media(max-width:510px){nav button{padding:4px 0;font-size:12px}header{font-size:13px}p{font-size:15px}h1{font-size:23px}.refs .row,#tree .row{gap:2px}.row span{font-size:12px}}
+</style>
+<main>
+<header><b>Gitlet</b><strong>一张课表的两条修改记录</strong><em>COMMIT HISTORY</em></header>
+<nav aria-label="实验步骤"></nav>
+<div class="row"><h1></h1><code id="count"></code></div><p id="desc"></p>
+<section>
+<article><div class="row"><h2>提交图</h2><span>点选节点查看快照　箭头指向父提交</span></div>
+<svg viewBox="0 0 552 203" aria-label="当前两仓库的提交关系"></svg>
+<div id="tree"></div><div class="refs"></div></article>
+<aside><div class="row"><h2>命令记录</h2><span>本次实验的实际输出</span></div>
+<pre></pre><div class="disk"></div></aside>
+</section>
+<div class="controls"><button id="prev">← 上一步</button><span>用键盘 ← → 切换步骤，点击提交可对照文件内容</span><button id="next"></button></div>
+</main>
+<script>
+const steps=__TRACE__, $=s=>document.querySelector(s);
+const names=['暂存','推送','分叉','预览','合并','验证'];
+let i=0;
+const escapeText=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const rows=obj=>Object.entries(obj).map(([k,v])=>'<div class="row"><code>'+escapeText(k)+'</code><code>'+escapeText(v)+'</code></div>').join('');
+function select(id){
+ const {nodes}=steps[i],n=nodes[id];
+ const places={'initial commit':[60,100,'root'],room:[200,100,'room'],time:[345,44,'time'],move:[345,157,'move'],'Merged peer/master into master.':[492,100,'merge']};
+ const coords=k=>places[nodes[k].label];
+ let paths='',boxes='';
+ for(const k in nodes){
+  const [x,y,name]=coords(k);
+  for(const parent of nodes[k].parents){
+   let [a,b]=coords(parent);
+   paths+='<path d="M'+(x-51)+' '+y+' C'+(x-76)+' '+y+' '+(a+78)+' '+b+' '+(a+55)+' '+b+'" stroke="'+(y>120||b>120?'#bd572b':'#217662')+'" stroke-width="2.2" fill="none" marker-end="url(#arrow)"/>';
+  }
+  boxes+='<g data-id="'+k+'" tabindex="0" role="button" aria-label="'+name+' '+k+'" transform="translate('+x+' '+y+')"><rect x="-51" y="-32" width="102" height="64" rx="9" fill="'+(id===k?'#126554':'#f3f5ef')+'" stroke="#acbbb2"/><g text-anchor="middle" fill="'+(id===k?'white':'#193d39')+'"><text y="-4" font-size="17" font-weight="bold">'+name+'</text><text y="17" font-family="monospace" font-size="15">'+k+'</text></g></g>';
+ }
+ $('svg').innerHTML='<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L10 5 L0 10Z" fill="#45615b"/></marker></defs>'+paths+boxes;
+ document.querySelectorAll('g[data-id]').forEach(g=>{g.onclick=()=>select(g.dataset.id);g.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();let k=g.dataset.id;select(k);$('g[data-id="'+k+'"]').focus()}}});
+ $('#tree').innerHTML='<div class="row"><b>快照　'+id+'</b><span>'+escapeText(n.label)+'</span></div>'+(rows(n.tree)||'空快照');
+}
+function render(j){
+ i=Math.min(5,Math.max(0,j));let s=steps[i];
+ $('nav').innerHTML=names.map((name,k)=>'<button aria-current="'+(i===k)+'" onclick="render('+k+')"><small>0'+(k+1)+'</small>'+name+'</button>').join('');
+ $('h1').textContent=s.title;$('#desc').textContent=s.desc;$('#count').textContent='0'+(i+1)+' / 06';
+ select(s.focus);
+ $('.refs').innerHTML='<strong>分支指针</strong>'+rows(s.refs);
+ $('pre').innerHTML=s.terminal.map(([at,cmd,result,err])=>'<b>'+at+' $ </b>'+escapeText(cmd)+(result?'\n<i>'+escapeText(result)+'</i>':'')).join('\n');
+ $('.disk').innerHTML='<strong>工作目录</strong>'+Object.entries(s.disk).map(([at,files])=>'<code>'+at+'　'+(Object.entries(files).map(([k,v])=>k+' = '+v).join('　')||'空')+'</code>').join('');
+ $('#prev').disabled=!i;$('#next').textContent=i===5?'重新演示 ↻':'下一步 →';
+}
+$('#prev').onclick=()=>render(i-1);$('#next').onclick=()=>render((i+1)%6);
+document.onkeydown=e=>{if(e.key==='ArrowLeft')render(i-1);if(e.key==='ArrowRight')render(i+1)};
+render(0);
+</script></html>
