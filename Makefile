@@ -24,4 +24,11 @@ demo: gitlet
 	python3 tools/demo.py
 
 clean:
-	$(RM) gitlet test_graph test_lines
+	$(RM) gitlet test_graph test_lines bench_graph
+
+.PHONY: bench
+bench_graph: tools/bench.cpp src/store.cpp src/store.hpp src/graph.hpp
+	$(CXX) $(CXXFLAGS) -Isrc tools/bench.cpp src/store.cpp -o $@
+
+bench: bench_graph
+	./bench_graph

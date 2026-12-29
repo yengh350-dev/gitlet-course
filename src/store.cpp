@@ -37,7 +37,7 @@ void checkName(const string& name, bool tracking) {
             "Invalid branch or remote name.");
 }
 
-Id digest(const string& data) {
+Id digest(string_view data) {
     uint32_t h = 5381;
     for (unsigned char ch : data) h = h*33u + ch;
     ostringstream out;
@@ -318,13 +318,36 @@ Id Repo::resolve(const Id& prefix) const {
     return match;
 }
 
-Edges Repo::graph(vector<Id> todo) const {
+// History queries only need edges. Still check every byte of the payload,
+// but defer building the file map until the snapshot is actually requested.
+static vector<Id> readParents(const Repo& repo,const Id& id) {
+    if (id==root) return repo.load(id).parents();
+    validId(id);
+    auto raw=mustRead(repo.meta/"commits"/id);
+    string_view view(raw);
+    auto field=[&](string_view name) {
+        size_t stop=view.find('\n');
+        require(stop!=string_view::npos && stop>=name.size() &&
+                view.substr(0,name.size())==name,"Malformed commit header: "+id);
+        string value(view.substr(name.size(),stop-name.size()));
+        view.remove_prefix(stop+1);
+        return value;
+    };
+    require(field("hash:")==id && digest(view)==id,"Corrupt commit: "+id);
+    Id first=field("parent:"), second=field("merge_parent:");
+    validId(first);
+    if (second.empty()) return {first};
+    validId(second);
+    return {first,second};
+}
+
+Edges Repo::graph(vector<Id> todo,bool full) const {
     Edges edges;
     while (!todo.empty()) {
         Id v=todo.back();
         todo.pop_back();
         if (edges.count(v)) continue;
-        auto ps=load(v).parents();
+        auto ps=full ? load(v).parents() : readParents(*this,v);
         todo.insert(todo.end(),ps.begin(),ps.end());
         edges.emplace(v,std::move(ps));
     }

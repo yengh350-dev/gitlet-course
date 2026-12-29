@@ -1,0 +1,5 @@
+revisions,paths_per_revision,avoided_file_records,full_ms,edges_ms,speedup
+256,1,256,3.978,3.741,1.06
+256,32,8192,5.677,3.639,1.56
+256,128,32768,12.126,4.191,2.89
+256,512,131072,38.983,6.776,5.75

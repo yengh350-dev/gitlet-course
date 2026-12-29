@@ -2,6 +2,7 @@
 
 #include "graph.hpp"
 #include <filesystem>
+#include <string_view>
 #include <map>
 #include <optional>
 #include <set>
@@ -32,7 +33,7 @@ void require(bool ok, const std::string& message);
 void checkFile(const std::string& name);
 void checkName(const std::string& name, bool tracking = false);
 void checkText(const std::string& text);
-Id digest(const std::string& data);
+Id digest(std::string_view data);
 Id lookup(const Tree& t, const std::string& key);
 Bytes read(const fs::path& p);
 std::string mustRead(const fs::path& p);
@@ -74,7 +75,7 @@ public:
     std::string blob(const Id& id) const;
     void storeBlob(const std::string& data) const;
     Id storeCommit(const Commit& c) const;
-    Edges graph(std::vector<Id> todo) const;
+    Edges graph(std::vector<Id> todo, bool full = false) const;
     void saveIndex(Batch& batch, const Index& next) const;
     void saveRemotes() const;
     void setRef(Batch& batch, const std::string& name, const Id& id) const;
