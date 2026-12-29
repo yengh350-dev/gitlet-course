@@ -43,7 +43,10 @@ std::string mustRead(const fs::path& p);
 class Batch {
     struct Change { fs::path path; Bytes before, after; };
     std::vector<Change> entries;
+    fs::path base;
 public:
+    explicit Batch(const fs::path& dir):base(dir) {}
+    static void recover(const fs::path& dir);
     void put(const fs::path& p, Bytes data);
     void apply();
 };

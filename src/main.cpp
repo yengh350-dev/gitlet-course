@@ -13,7 +13,7 @@ static void stageFile(Repo& r, const string& file, bool remove) {
     if (r.pending) require(r.pending->touched.count(file),"Only merge paths may be staged.");
     auto tracked=lookup(r.load(r.head()).files,file);
     auto& idx=r.stage;
-    Batch tx;
+    Batch tx(r.dir);
     if (remove) {
         Id staged=lookup(idx.add,file);
         bool added=idx.add.erase(file);
@@ -59,7 +59,7 @@ static void commit(Repo& r, const string& msg) {
     }
     for (const auto& name : r.stage.remove) files.erase(name);
     Id next=r.storeCommit(snapshot(r,msg,std::move(files)));
-    Batch tx;
+    Batch tx(r.dir);
     r.saveIndex(tx,{});
     r.setRef(tx,r.current,next);
     tx.apply();
@@ -137,7 +137,7 @@ static void history(const Repo& r,const Args& args) {
 }
 
 static void restore(Repo& r, const Args& args) {
-    Batch tx;
+    Batch tx(r.dir);
     if (args.size()>2) {
         require(args[args.size()-2]=="--","Incorrect operands.");
         const auto& file=args.back();
@@ -236,7 +236,7 @@ static void run(const Args& a) {
         count(2);
         const auto& name=a[1];
         checkName(name,op=="rm-branch");
-        Batch tx;
+        Batch tx(r.dir);
         if (op=="branch") {
             require(!r.refs.count(name),"A branch with that name already exists.");
             r.setRef(tx,name,r.head());

@@ -103,19 +103,96 @@ void Batch::put(const fs::path& p, Bytes after) {
     if (before!=after) entries.push_back({p, std::move(before), std::move(after)});
 }
 
+// Undo records use length-prefixed binary fields, so NUL and LF in blobs
+// cannot terminate a record. Only paths that Batch is allowed to change
+// can be restored. Recovery takes place while holding the repository lock.
+static void verifyPath(const fs::path& dir,const string& key) {
+    if (key.find('/')==string::npos) { checkFile(key); return; }
+    if (key==".gitlet/branches.txt" || key==".gitlet/MERGE" ||
+        key==".gitlet/staging/staging.txt" || key==".gitlet/staging/objects.txt") return;
+    const string prefix=".gitlet/branches/";
+    require(key.rfind(prefix,0)==0,"Invalid transaction path.");
+    string branch=key.substr(prefix.size());
+    checkName(branch,true);
+    if (branch.find('/')!=string::npos)
+        require(fs::is_directory(fs::symlink_status((dir/key).parent_path())),
+                "Invalid tracking directory.");
+}
+
+static void pack(string& out,const Bytes& value) {
+    if (!value) out+="-\n";
+    else { out+=to_string(value->size())+"\n"; out+=*value; }
+}
+
+static Bytes unpack(string_view& data) {
+    size_t n=data.find('\n');
+    require(n>0 && n<=20,"Invalid journal field.");
+    string len(data.substr(0,n));
+    data.remove_prefix(n+1);
+    if (len=="-") return nullopt;
+    require(len.find_first_not_of("0123456789")==string::npos,"Bad journal length.");
+    auto bytes=stoull(len);
+    require(bytes<=data.size(),"Truncated journal.");
+    string result(data.substr(0,bytes));
+    data.remove_prefix(bytes);
+    return result;
+}
+
+void Batch::recover(const fs::path& dir) {
+    const auto journal=dir/".gitlet/undo";
+    auto raw=read(journal);
+    if (!raw) return;
+    string_view data(*raw);
+    require(data.size()>12 && data.substr(0,4)=="GL1\n" &&
+            digest(data.substr(12))==data.substr(4,8),"Damaged transaction journal.");
+    data.remove_prefix(12);
+    vector<Change> entries;
+    Names unique;
+    while (!data.empty()) {
+        auto key=unpack(data);
+        require(key && unique.insert(*key).second,"Duplicate or missing journal path.");
+        verifyPath(dir,*key);
+        Change item{dir/ *key,unpack(data),unpack(data)};
+        auto disk=read(item.path);
+        require(disk==item.before || disk==item.after,
+                "Recovery stopped: file edited after interruption: "+*key);
+        if (disk!=item.before) entries.push_back(std::move(item));
+    }
+    // A second interruption is harmless: restored paths match 'before'.
+    for (auto it=entries.rbegin();it!=entries.rend();++it)
+        install(it->path,it->before);
+    fs::remove(journal);
+}
+
 void Batch::apply() {
-    size_t done = 0;
+    if (entries.empty()) return;
+    string payload;
+    for (const auto& e : entries) {
+        string key=e.path.lexically_relative(base).generic_string();
+        verifyPath(base,key);
+        require(read(e.path)==e.before,"File changed during operation.");
+        pack(payload,key);
+        pack(payload,e.before);
+        pack(payload,e.after);
+    }
+    const auto journal=base/".gitlet/undo";
+    install(journal,"GL1\n"+digest(payload)+payload);
     try {
+#ifdef GITLET_TEST_FAULTS
+        const char* failure=getenv("GITLET_STOP_AFTER");
+        int count=0;
+        if (failure && atoi(failure)==0) _exit(86);
+#endif
         for (const auto& e : entries) {
             require(read(e.path)==e.before,"File changed during operation.");
             install(e.path,e.after);
-            ++done;
+#ifdef GITLET_TEST_FAULTS
+            if (failure && ++count==atoi(failure)) _exit(86);
+#endif
         }
+        fs::remove(journal);
     } catch (...) {
-        while (done) {
-            const auto& e = entries[--done];
-            install(e.path,e.before);
-        }
+        recover(base);
         throw;
     }
 }
@@ -236,6 +313,7 @@ Repo::Repo(const fs::path& folder) : dir(fs::absolute(folder)), meta(dir/".gitle
         require(lockFd>=0 && flock(lockFd,LOCK_EX|LOCK_NB)==0,"Repository busy.");
         for (auto sub : {"commits","branches","blobs","staging","remotes"})
             require(fs::is_directory(fs::symlink_status(meta/sub)),"Invalid repository layout.");
+        Batch::recover(dir);
         current = singleLine(meta/"branches.txt");
         checkName(current,true);
         for (auto& e : fs::recursive_directory_iterator(meta/"branches")) {

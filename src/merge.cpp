@@ -57,7 +57,7 @@ void finishMerge(Repo& r, bool abort) {
         if (result.count(file)) expected=r.blob(result.at(file));
         require(read(r.dir/file)==expected,"Unstaged edit in merge path: "+file);
     }
-    Batch tx;
+    Batch tx(r.dir);
     if (abort) {
         r.planFiles(tx,result,r.load(p.head).files);
     } else {
@@ -84,7 +84,7 @@ void merge(Repo& r, const string& name, Policy policy, bool preview) {
         return;
     }
     Tree base=r.load(split.id).files, left=r.load(a).files, right=r.load(b).files;
-    Batch tx;
+    Batch tx(r.dir);
     if (split.id==a) {
         if (preview) { cout<<"fast-forward to "<<b<<"\n"; return; }
         r.planFiles(tx,left,right);
@@ -168,7 +168,7 @@ void syncRemote(Repo& r, const string& cmd, const string& remote, const string& 
             "Remote directory not found.");
     require(!fs::equivalent(meta,r.meta),"Cannot sync a repository with itself.");
     Repo other(meta.parent_path());
-    Batch tx;
+    Batch tx(cmd=="push" ? other.dir : r.dir);
     if (cmd=="push") {
         require(!other.pending,"Remote merge in progress.");
         auto edges=r.graph({r.head()});

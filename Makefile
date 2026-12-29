@@ -15,16 +15,20 @@ test_graph: tests/graph.cpp $(HEADERS)
 test_lines: tests/lines.cpp src/lines.cpp src/lines.hpp
 	$(CXX) $(CXXFLAGS) -Isrc tests/lines.cpp src/lines.cpp -o $@
 
-test: gitlet test_graph test_lines
+gitlet_fault: $(SOURCES) $(HEADERS)
+	$(CXX) $(CXXFLAGS) -DGITLET_TEST_FAULTS $(SOURCES) -o $@
+
+test: gitlet test_graph test_lines gitlet_fault
 	./test_graph
 	./test_lines
 	python3 tests/cli.py
+	python3 tests/recovery.py
 
 demo: gitlet
 	python3 tools/demo.py
 
 clean:
-	$(RM) gitlet test_graph test_lines bench_graph
+	$(RM) gitlet test_graph test_lines bench_graph gitlet_fault
 
 .PHONY: bench
 bench_graph: tools/bench.cpp src/store.cpp src/store.hpp src/graph.hpp
