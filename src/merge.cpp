@@ -1,4 +1,5 @@
 #include "merge.hpp"
+#include "lines.hpp"
 #include <ctime>
 #include <iostream>
 
@@ -20,7 +21,57 @@ static string marked(Repo& r, const Id& a, const Id& b) {
     return "<<<<<<< HEAD\n"+side(a)+"=======\n"+side(b)+">>>>>>>\n";
 }
 
-void merge(Repo& r, const string& name, bool markers, bool preview) {
+Tree indexed(const Repo& r) {
+    Tree t=r.load(r.head()).files;
+    for (const auto& [file,id] : r.stage.add) t[file]=id;
+    for (const auto& file : r.stage.remove) t.erase(file);
+    return t;
+}
+
+// A pending merge owns only paths changed by the plan. Unrelated edits survive.
+static void suspendMerge(const Repo& r, Batch& tx, const Tree& before, const Tree& after,
+                         Pending& pending) {
+    Index next;
+    for (const auto& [name,id] : after) if (lookup(before,name)!=id) {
+        next.add[name]=id;
+        pending.touched.insert(name);
+    }
+    for (const auto& [name,id] : before) if (!after.count(name)) {
+        next.remove.insert(name);
+        pending.touched.insert(name);
+    }
+    r.saveIndex(tx,next);
+    tx.put(r.meta/"MERGE",pending.encode());
+    tx.apply();
+    cout<<"Paused: "<<pending.unresolved.size()<<" unresolved file(s). "
+        <<"Edit and add, then merge --continue, or merge --abort.\n";
+}
+
+void finishMerge(Repo& r, bool abort) {
+    require(r.pending.has_value(),"No merge in progress.");
+    const Pending& p=*r.pending;
+    require(abort || p.unresolved.empty(),"Resolve all conflicts first.");
+    auto result=indexed(r);
+    for (const auto& file : p.touched) {
+        Bytes expected;
+        if (result.count(file)) expected=r.blob(result.at(file));
+        require(read(r.dir/file)==expected,"Unstaged edit in merge path: "+file);
+    }
+    Batch tx;
+    if (abort) {
+        r.planFiles(tx,result,r.load(p.head).files);
+    } else {
+        r.load(p.second);
+        auto c=snapshot(r,"Merged "+p.name+" into "+r.current+".",std::move(result),p.second);
+        r.setRef(tx,r.current,r.storeCommit(c));
+    }
+    r.saveIndex(tx,{});
+    tx.put(r.meta/"MERGE",nullopt);
+    tx.apply();
+    cout<<(abort?"Merge aborted.":"Merge completed.")<<"\n";
+}
+
+void merge(Repo& r, const string& name, Policy policy, bool preview) {
     require(r.refs.count(name),"A branch with that name does not exist.");
     require(name!=r.current,"Cannot merge a branch with itself.");
     require(preview || r.stage.empty(),"You have uncommitted changes.");
@@ -46,6 +97,8 @@ void merge(Repo& r, const string& name, bool markers, bool preview) {
     Names paths;
     for (auto tree : {&base,&left,&right})
         for (const auto& f : *tree) paths.insert(f.first);
+    Pending pending{a,b,name,{},{}};
+    map<string,string> generated;
     size_t conflicts=0;
     for (const auto& path : paths) {
         Id o=lookup(base,path), x=lookup(left,path), y=lookup(right,path);
@@ -55,13 +108,23 @@ void merge(Repo& r, const string& name, bool markers, bool preview) {
         if (pick==Choice::Ours) action="ours";
         if (pick==Choice::Theirs) { action="theirs"; value=y; }
         if (pick==Choice::Conflict) {
-            ++conflicts;
             action="conflict";
-            value=y; // course policy
-            if (markers && !preview) {
-                auto bytes=marked(r,x,y);
-                r.storeBlob(bytes);
-                value=digest(bytes);
+            value=y;
+            if (policy==Policy::Lines) {
+                require(!x.empty() && !y.empty(),"Delete/modify conflict: "+path);
+                auto m=reconcile(o.empty()?"":r.blob(o),r.blob(x),r.blob(y));
+                if (m.conflicts) pending.unresolved.insert(path);
+                action=m.conflicts ? "overlap" : "combined";
+                cout<<"edits "<<m.editsLeft<<"/"<<m.editsRight
+                    <<"  overlaps "<<m.conflicts<<"  "<<path<<"\n";
+                value=digest(m.text);
+                generated[path]=std::move(m.text);
+            } else {
+                ++conflicts;
+                if (policy==Policy::Mark && !preview) {
+                    generated[path]=marked(r,x,y);
+                    value=digest(generated.at(path));
+                }
             }
         }
         if (!value.empty()) result[path]=value;
@@ -69,13 +132,18 @@ void merge(Repo& r, const string& name, bool markers, bool preview) {
             cout<<action<<"  "<<path<<"\n";
     }
     if (preview) return;
+    for (const auto& [file,bytes] : generated) r.storeBlob(bytes);
     r.planFiles(tx,left,result);
+    if (!pending.unresolved.empty()) {
+        suspendMerge(r,tx,left,result,pending);
+        return;
+    }
     auto c=snapshot(r,"Merged "+name+" into "+r.current+".",std::move(result),b);
     Id next=r.storeCommit(c);
     r.setRef(tx,r.current,next);
     tx.apply();
     cout<<"merge "<<next<<"  parents "<<a<<" "<<b<<"\n";
-    if (conflicts) cout<<(markers?"Encountered a merge conflict.":"Conflict policy: theirs.")<<"\n";
+    if (conflicts) cout<<(policy==Policy::Mark?"Encountered a merge conflict.":"Conflict policy: theirs.")<<"\n";
 }
 
 // Transfer the full reachable closure, including second parents. Destination
@@ -102,6 +170,7 @@ void syncRemote(Repo& r, const string& cmd, const string& remote, const string& 
     Repo other(meta.parent_path());
     Batch tx;
     if (cmd=="push") {
+        require(!other.pending,"Remote merge in progress.");
         auto edges=r.graph({r.head()});
         require(!other.refs.count(branch) || edges.count(other.refs.at(branch)),
                 "Please pull down remote changes before pushing.");

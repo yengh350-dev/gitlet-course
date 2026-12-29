@@ -3,3 +3,5 @@
 .gitlet/
 .DS_Store
 __pycache__/
+/test_lines
+/bench_graph

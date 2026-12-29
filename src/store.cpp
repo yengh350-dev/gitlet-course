@@ -215,6 +215,13 @@ void Repo::init() {
         install(meta/p,"");
 }
 
+string Pending::encode() const {
+    string data=head+"\n"+second+"\n"+name+"\n";
+    for (const auto& path : touched)
+        data+=(unresolved.count(path)?"?":"+")+path+"\n";
+    return data;
+}
+
 static string singleLine(const fs::path& p) {
     string line = mustRead(p);
     if (!line.empty() && line.back()=='\n') line.pop_back();
@@ -256,6 +263,24 @@ Repo::Repo(const fs::path& folder) : dir(fs::absolute(folder)), meta(dir/".gitle
             }
         }
         require(!getline(keys,line),"Unexpected staged object.");
+        if (auto saved=read(meta/"MERGE")) {
+            istringstream state(*saved);
+            Pending p;
+            require(bool(getline(state,p.head) && getline(state,p.second) && getline(state,p.name)),
+                    "Incomplete merge state.");
+            validId(p.head);
+            validId(p.second);
+            checkName(p.name,true);
+            require(p.head==head(),"Branch moved during merge.");
+            while (getline(state,line)) {
+                require(line.size()>1 && (line[0]=='?' || line[0]=='+'),"Bad merge path.");
+                checkFile(line.substr(1));
+                p.touched.insert(line.substr(1));
+                if (line[0]=='?') p.unresolved.insert(line.substr(1));
+            }
+            require(p.encode()==*saved && !p.touched.empty(),"Invalid merge record.");
+            pending=std::move(p);
+        }
         istringstream connections(mustRead(meta/"remotes.txt"));
         while (getline(connections,line)) {
             size_t pos=line.find(' ');

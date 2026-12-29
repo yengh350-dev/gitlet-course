@@ -1,4 +1,5 @@
 #include "merge.hpp"
+#include "lines.hpp"
 #include <ctime>
 #include <iomanip>
 #include <iostream>
@@ -9,6 +10,7 @@ using Args=vector<string>;
 
 static void stageFile(Repo& r, const string& file, bool remove) {
     checkFile(file);
+    if (r.pending) require(r.pending->touched.count(file),"Only merge paths may be staged.");
     auto tracked=lookup(r.load(r.head()).files,file);
     auto& idx=r.stage;
     Batch tx;
@@ -16,21 +18,32 @@ static void stageFile(Repo& r, const string& file, bool remove) {
         Id staged=lookup(idx.add,file);
         bool added=idx.add.erase(file);
         require(added || !tracked.empty(),"No reason to remove the file.");
-        if (!tracked.empty()) {
-            idx.remove.insert(file);
+        if (!tracked.empty() || (r.pending && added)) {
+            if (!tracked.empty()) idx.remove.insert(file);
             auto bytes=read(r.dir/file);
-            if (bytes) require(*bytes==r.blob(tracked) || (added && *bytes==r.blob(staged)),
+            if (bytes) require((!tracked.empty() && *bytes==r.blob(tracked)) || (added && *bytes==r.blob(staged)),
                                "Local modification would be overwritten: "+file);
             tx.put(r.dir/file,nullopt);
         }
     } else {
         auto bytes=read(r.dir/file);
         require(bool(bytes),"File does not exist.");
+        if (r.pending && r.pending->unresolved.count(file)) {
+            string data="\n"+*bytes+"\n";
+            require(data.find("\n<<<<<<< HEAD\n")==string::npos &&
+                    data.find("\n||||||| BASE\n")==string::npos &&
+                    data.find("\n>>>>>>> OTHER\n")==string::npos,
+                    "Conflict markers remain.");
+        }
         r.storeBlob(*bytes);
         auto key=digest(*bytes);
         idx.remove.erase(file);
         if (key==tracked) idx.add.erase(file);
         else idx.add[file]=key;
+    }
+    if (r.pending) {
+        r.pending->unresolved.erase(file);
+        tx.put(r.meta/"MERGE",r.pending->encode());
     }
     r.saveIndex(tx,idx);
     tx.apply();
@@ -55,6 +68,10 @@ static void commit(Repo& r, const string& msg) {
 
 static void status(const Repo& r) {
     auto files=r.load(r.head()).files;
+    if (r.pending) {
+        cout<<"=== Merge in progress: "<<r.pending->name<<" ===\n";
+        for (const auto& f : r.pending->unresolved) cout<<"unresolved  "<<f<<"\n";
+    }
     cout<<"=== Branches ===\n";
     for (const auto& [name,id] : r.refs) cout<<(name==r.current?"*":"")<<name<<"\n";
     cout<<"\n=== Staged Files ===\n";
@@ -167,6 +184,21 @@ static void verify(const Repo& r) {
         <<"  file_refs="<<links<<"  branches="<<r.refs.size()<<"\n";
 }
 
+static void diffFile(const Repo& r,const string& name,bool staged) {
+    checkFile(name);
+    auto head=r.load(r.head()).files, index=indexed(r);
+    auto get=[&](const Tree& t)->Bytes {
+        return t.count(name)?Bytes(r.blob(t.at(name))):nullopt;
+    };
+    auto a=staged?get(head):get(index);
+    auto b=staged?get(index):read(r.dir/name);
+    require(a || b,"File does not exist.");
+    if (a==b) return;
+    auto patch=diffText(a.value_or(""),b.value_or(""));
+    cout<<"--- "<<(a?(staged?"HEAD/":"index/")+name:"/dev/null")<<"\n"
+        <<"+++ "<<(b?(staged?"index/":"work/")+name:"/dev/null")<<"\n"<<patch;
+}
+
 static void run(const Args& a) {
     require(!a.empty(),"Please enter a command.");
     const auto& op=a[0];
@@ -175,7 +207,8 @@ static void run(const Args& a) {
               "       log | global-log | find MESSAGE | graph | fsck\n"
               "       branch NAME | rm-branch NAME | reset ID\n"
               "       checkout NAME | checkout [ID] -- FILE\n"
-              "       merge [--mark] NAME | preview NAME\n"
+              "       diff [--staged] FILE | preview [--auto] NAME\n"
+              "       merge [--mark|--auto] NAME | merge --continue | merge --abort\n"
               "       add-remote NAME PATH/.gitlet | rm-remote NAME\n"
               "       push REMOTE BRANCH | fetch REMOTE BRANCH | pull REMOTE BRANCH\n";
         return;
@@ -183,7 +216,15 @@ static void run(const Args& a) {
     auto count=[&](size_t n){require(a.size()==n,"Incorrect operands.");};
     if (op=="init") { count(1); Repo::init(); return; }
     Repo r(fs::current_path());
-    if (op=="add" || op=="rm") { count(2); stageFile(r,a[1],op=="rm"); }
+    bool finish=op=="merge" && a.size()==2 && (a[1]=="--abort" || a[1]=="--continue");
+    if (finish) { finishMerge(r,a[1]=="--abort"); return; }
+    static const Names duringMerge{"add","rm","status","diff","log","graph","global-log","find","fsck"};
+    require(!r.pending || duringMerge.count(op),"Merge in progress. Use merge --continue or merge --abort.");
+    if (op=="diff") {
+        bool staged=a.size()==3 && a[1]=="--staged";
+        count(staged?3:2);
+        diffFile(r,a.back(),staged);
+    } else if (op=="add" || op=="rm") { count(2); stageFile(r,a[1],op=="rm"); }
     else if (op=="commit") {
         require(a.size()>1,"Please enter a commit message.");
         count(2); commit(r,a[1]);
@@ -211,7 +252,9 @@ static void run(const Args& a) {
         restore(r,a);
     } else if (op=="merge" || op=="preview") {
         bool mark=op=="merge" && a.size()==3 && a[1]=="--mark";
-        count(mark?3:2); merge(r,a.back(),mark,op=="preview");
+        bool lines=a.size()==3 && a[1]=="--auto";
+        count(mark||lines?3:2);
+        merge(r,a.back(),lines?Policy::Lines:mark?Policy::Mark:Policy::Course,op=="preview");
     } else if (op=="add-remote" || op=="rm-remote") {
         count(op=="add-remote"?3:2);
         checkName(a[1]);

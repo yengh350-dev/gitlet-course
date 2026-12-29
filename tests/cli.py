@@ -250,6 +250,106 @@ class Gitlet(unittest.TestCase):
         self.g('push', 'peer', 'master', bad='Local modification')
         self.assertEqual((self.b/'x').read_text(), 'mine')
 
+    def forks(self, base, ours, theirs):
+        self.record(base)
+        self.g('branch', 'dev')
+        a = self.record(ours)
+        self.g('checkout', 'dev')
+        b = self.record(theirs)
+        self.g('checkout', 'master')
+        return a,b
+
+    def test_line_disjoint(self):
+        a,b = self.forks('R201\nMon\n08:00\n', 'R402\nMon\n08:00\n', 'R201\nMon\n09:30\n')
+        before = self.g('graph')
+        self.assertIn('combined', self.g('preview','--auto','dev'))
+        self.assertEqual(self.g('graph'), before)
+        self.g('merge','--auto','dev')
+        self.assertEqual((self.a/'x').read_text(),'R402\nMon\n09:30\n')
+        self.assertIn('Merge: '+a+' '+b,self.g('log'))
+
+    def test_resume_merge(self):
+        a,b=self.forks('1\n2\n3\n4\n5\n','L\n2\nX\n4\n5\n','1\n2\nY\n4\nR\n')
+        before=self.g('graph')
+        self.assertIn('Paused', self.g('merge','--auto','dev'))
+        self.assertIn('unresolved  x', self.g('status'))
+        self.assertEqual(self.g('graph'),before)
+        self.assertEqual((self.a/'x').read_text(),
+            'L\n2\n<<<<<<< HEAD\nX\n||||||| BASE\n3\n=======\nY\n>>>>>>> OTHER\n4\nR\n')
+        self.g('merge','--continue',bad='Resolve all')
+        self.g('add','x',bad='markers')
+        self.g('reset','00000000',bad='Merge in progress')
+        self.g('commit','wrong',bad='Merge in progress')
+        (self.a/'x').write_text('L\n2\nZ\n4\nR\n')
+        self.g('add','x')
+        self.g('merge','--continue')
+        self.assertIn('Merge: '+a+' '+b,self.g('log'))
+        self.assertFalse((self.meta/'MERGE').exists())
+        self.g('checkout','--','x')
+        self.assertEqual((self.a/'x').read_text(),'L\n2\nZ\n4\nR\n')
+
+    def test_abort_merge(self):
+        self.fork()
+        self.g('checkout','dev')
+        self.record('new','z')
+        self.g('checkout','master')
+        before=self.g('graph')
+        self.g('merge','--auto','dev')
+        self.assertTrue((self.a/'z').exists())
+        (self.a/'private').write_text('memo')
+        self.g('merge','--abort')
+        self.assertEqual(self.g('graph'),before)
+        self.assertFalse((self.a/'z').exists())
+        self.assertEqual((self.a/'x').read_text(),'left')
+        self.assertEqual((self.a/'private').read_text(),'memo')
+
+    def test_protect_resolution(self):
+        self.fork()
+        self.g('merge','--auto','dev')
+        (self.a/'x').write_text('draft')
+        self.g('merge','--abort',bad='Unstaged')
+        self.g('add','x')
+        (self.a/'x').write_text('later')
+        self.g('merge','--continue',bad='Unstaged')
+        self.assertEqual((self.a/'x').read_text(),'later')
+        self.g('add','x')
+        self.g('merge','--continue')
+
+    def test_reject_binary(self):
+        self.forks('a\0b','c\0b','a\0d')
+        before=self.g('graph')
+        self.g('merge','--auto','dev',bad='Binary input')
+        self.assertEqual(self.g('graph'),before)
+        self.assertEqual((self.a/'x').read_bytes(),b'c\x00b')
+
+    def test_diff_index(self):
+        self.record('first\nold\n')
+        (self.a/'x').write_text('first\nnew\n')
+        self.g('add','x')
+        (self.a/'x').write_text('first\nlatest')
+        self.assertIn('-old\n+new',self.g('diff','--staged','x'))
+        self.assertIn('-new\n+latest',self.g('diff','x'))
+        self.assertIn('No newline',self.g('diff','x'))
+
+    def test_same_gap(self):
+        self.forks('A\nB\n','A\nC\nB\n','A\nD\nB\n')
+        self.g('merge','--auto','dev')
+        self.assertIn('unresolved',self.g('status'))
+        self.g('rm','x')
+        self.g('merge','--continue')
+        self.assertFalse((self.a/'x').exists())
+
+    def test_delete_modify(self):
+        self.record('a')
+        self.g('branch','dev')
+        self.record('b')
+        self.g('checkout','dev')
+        self.g('rm','x')
+        self.g('commit','delete')
+        self.g('checkout','master')
+        self.g('merge','--auto','dev',bad='Delete/modify')
+        self.assertEqual((self.a/'x').read_text(),'b')
+
     def test_dedup(self):
         for i in range(10):
             self.record('shared', str(i))

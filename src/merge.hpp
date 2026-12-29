@@ -12,7 +12,10 @@ inline Choice choose(const Id& base, const Id& ours, const Id& theirs) {
     return Choice::Conflict;
 }
 
-void merge(Repo& repo, const std::string& name, bool markers = false, bool preview = false);
+enum class Policy { Course, Mark, Lines };
+void merge(Repo& repo, const std::string& name, Policy policy = Policy::Course, bool preview = false);
+void finishMerge(Repo& r, bool abort);
+Tree indexed(const Repo& r);
 void syncRemote(Repo& repo, const std::string& command, const std::string& remote,
                 const std::string& branch);
 Commit snapshot(const Repo& repo, const std::string& message, Tree files, const Id& second = "");

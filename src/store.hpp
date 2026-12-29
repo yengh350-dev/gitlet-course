@@ -47,6 +47,13 @@ public:
     void apply();
 };
 
+struct Pending {
+    Id head, second;
+    std::string name;
+    Names unresolved, touched;
+    std::string encode() const;
+};
+
 class Repo {
     int lockFd = -1;
 public:
@@ -54,6 +61,7 @@ public:
     std::string current;
     Tree refs, remotes;
     Index stage;
+    std::optional<Pending> pending;
     static void init();
     explicit Repo(const fs::path& folder);
     ~Repo();
