@@ -1,0 +1,352 @@
+#include "store.hpp"
+#include <cerrno>
+#include <fcntl.h>
+#include <fstream>
+#include <iomanip>
+#include <sstream>
+#include <sys/file.h>
+#include <unistd.h>
+
+namespace gitlet {
+using namespace std;
+
+void require(bool ok, const string& message) {
+    if (!ok) throw runtime_error(message);
+}
+
+void checkText(const string& text) {
+    require(!text.empty() && text.find_first_of("\r\n\0",0,3)==string::npos,
+            "Invalid text field.");
+}
+
+void checkFile(const string& name) {
+    checkText(name);
+    require(name!="." && name!=".." && name!=".gitlet" &&
+            name.find_first_of("/\\")==string::npos, "Expected a top-level file.");
+}
+
+void checkName(const string& name, bool tracking) {
+    size_t pos = name.find('/');
+    if (tracking && pos != string::npos) {
+        checkName(name.substr(0,pos));
+        checkName(name.substr(pos+1));
+        return;
+    }
+    checkFile(name);
+    require(name.find_first_of(" \t")==string::npos && name[0]!='.',
+            "Invalid branch or remote name.");
+}
+
+Id digest(const string& data) {
+    uint32_t h = 5381;
+    for (unsigned char ch : data) h = h*33u + ch;
+    ostringstream out;
+    out << hex << setfill('0') << setw(8) << h;
+    return out.str();
+}
+
+static void validId(const Id& id) {
+    require(id.size()==8 && id.find_first_not_of("0123456789abcdef")==string::npos,
+            "Invalid object ID.");
+}
+
+Id lookup(const Tree& t, const string& name) {
+    auto it = t.find(name);
+    return it == t.end() ? "" : it->second;
+}
+
+Bytes read(const fs::path& p) {
+    auto status = fs::symlink_status(p);
+    if (!fs::exists(status)) return nullopt;
+    require(fs::is_regular_file(status), "Not a regular file: "+p.filename().string());
+    ifstream in(p, ios::binary | ios::ate);
+    auto n = in.tellg();
+    require(n >= 0,"Cannot open "+p.string());
+    string data(static_cast<size_t>(n), '\0');
+    in.seekg(0);
+    require(bool(in.read(data.data(), n)), "Read failed: "+p.string());
+    return data;
+}
+
+string mustRead(const fs::path& p) {
+    Bytes data = read(p);
+    require(data.has_value(), "Missing file: "+p.filename().string());
+    return std::move(*data);
+}
+
+static void install(const fs::path& p, const Bytes& data) {
+    if (!data) { fs::remove(p); return; }
+    string tmp = (p.parent_path()/".writing-XXXXXX").string();
+    int fd = mkstemp(tmp.data());
+    require(fd>=0, "Cannot create temporary file.");
+    try {
+        size_t off = 0;
+        while (off < data->size()) {
+            ssize_t n = write(fd, data->data()+off, data->size()-off);
+            if (n<0 && errno==EINTR) continue;
+            require(n>0,"Write failed.");
+            off += size_t(n);
+        }
+        int ok = close(fd);
+        fd = -1;
+        require(ok==0,"Close failed.");
+        fs::rename(tmp,p);
+    } catch (...) {
+        if (fd>=0) close(fd);
+        unlink(tmp.c_str());
+        throw;
+    }
+}
+
+void Batch::put(const fs::path& p, Bytes after) {
+    auto before = read(p);
+    if (before!=after) entries.push_back({p, std::move(before), std::move(after)});
+}
+
+void Batch::apply() {
+    size_t done = 0;
+    try {
+        for (const auto& e : entries) {
+            require(read(e.path)==e.before,"File changed during operation.");
+            install(e.path,e.after);
+            ++done;
+        }
+    } catch (...) {
+        while (done) {
+            const auto& e = entries[--done];
+            install(e.path,e.before);
+        }
+        throw;
+    }
+}
+
+vector<Id> Commit::parents() const {
+    if (parent.empty()) return {};
+    if (second.empty()) return {parent};
+    return {parent,second};
+}
+
+string Commit::payload() const {
+    string s = "parent:"+parent+"\nmerge_parent:"+second+"\ntimestamp:"+time+
+        "\nmessage:"+message+"\nbranch:"+branch+"\n";
+    for (const auto& [name, id] : files) s+="file:"+name+" "+id+"\n";
+    return s;
+}
+
+static const Commit initial{"","","0","initial commit","master",{}};
+
+Id Commit::id() const {
+    if (parent.empty()) {
+        require(payload()==initial.payload(),"Invalid root commit.");
+        return root;
+    }
+    Id key = digest(payload());
+    require(key!=root,"Reserved commit ID. Change the message.");
+    return key;
+}
+
+static void immutable(const fs::path& p, const string& data) {
+    auto before = read(p);
+    if (before) require(*before==data,"Object collision or corruption: "+p.filename().string());
+    else install(p,data);
+}
+
+Id Repo::storeCommit(const Commit& c) const {
+    Id key = c.id();
+    immutable(meta/"commits"/key, "hash:"+key+"\n"+c.payload());
+    return key;
+}
+
+void Repo::storeBlob(const string& data) const {
+    immutable(meta/"blobs"/digest(data),data);
+}
+
+string Repo::blob(const Id& id) const {
+    validId(id);
+    auto data = mustRead(meta/"blobs"/id);
+    require(digest(data)==id, "Corrupt blob: "+id);
+    return data;
+}
+
+Commit Repo::load(const Id& id) const {
+    validId(id);
+    string raw = mustRead(meta/"commits"/id);
+    istringstream in(raw);
+    string line;
+    auto field = [&](const string& key) {
+        require(getline(in,line) && line.rfind(key,0)==0,"Invalid commit: "+id);
+        return line.substr(key.size());
+    };
+    require(field("hash:")==id,"Wrong commit ID.");
+    Commit c;
+    c.parent = field("parent:");
+    c.second = field("merge_parent:");
+    c.time = field("timestamp:");
+    c.message = field("message:");
+    c.branch = field("branch:");
+    checkName(c.branch,true);
+    checkText(c.message);
+    require(!c.time.empty() && c.time.find_first_not_of("0123456789")==string::npos,
+            "Invalid timestamp.");
+    if (!c.parent.empty()) validId(c.parent);
+    if (!c.second.empty()) validId(c.second);
+    while (getline(in,line)) {
+        auto split = line.rfind(' ');
+        require(line.rfind("file:",0)==0 && split!=string::npos && split>5,"Bad file record.");
+        string name = line.substr(5,split-5), key = line.substr(split+1);
+        checkFile(name);
+        validId(key);
+        c.files[name] = key;
+    }
+    require(c.id()==id && raw=="hash:"+id+"\n"+c.payload(),"Corrupt commit: "+id);
+    return c;
+}
+
+void Repo::init() {
+    const fs::path meta=".gitlet";
+    require(!fs::exists(fs::symlink_status(meta)) && fs::create_directory(meta),
+            "A Gitlet version-control system already exists in the current directory.");
+    for (auto folder : {"commits","branches","blobs","staging","remotes"})
+        fs::create_directory(meta/folder);
+    install(meta/"commits"/root,"hash:"+root+"\n"+initial.payload());
+    install(meta/"branches/master",root+"\n");
+    install(meta/"branches.txt","master\n");
+    for (auto p : {"staging/staging.txt","staging/objects.txt","remotes.txt"})
+        install(meta/p,"");
+}
+
+static string singleLine(const fs::path& p) {
+    string line = mustRead(p);
+    if (!line.empty() && line.back()=='\n') line.pop_back();
+    checkText(line);
+    return line;
+}
+
+Repo::Repo(const fs::path& folder) : dir(fs::absolute(folder)), meta(dir/".gitlet") {
+    require(fs::is_directory(fs::symlink_status(meta)),"Not in an initialized Gitlet directory.");
+    lockFd = open((meta/"lock").c_str(), O_RDWR|O_CREAT|O_NOFOLLOW,0600);
+    try {
+        require(lockFd>=0 && flock(lockFd,LOCK_EX|LOCK_NB)==0,"Repository busy.");
+        for (auto sub : {"commits","branches","blobs","staging","remotes"})
+            require(fs::is_directory(fs::symlink_status(meta/sub)),"Invalid repository layout.");
+        current = singleLine(meta/"branches.txt");
+        checkName(current,true);
+        for (auto& e : fs::recursive_directory_iterator(meta/"branches")) {
+            require(!e.is_symlink(),"Invalid branch link.");
+            if (e.is_directory()) continue;
+            string name = e.path().lexically_relative(meta/"branches").generic_string();
+            checkName(name,true);
+            refs[name]=singleLine(e.path());
+            validId(refs.at(name));
+        }
+        require(refs.count(current),"Missing current branch.");
+        string line;
+        istringstream in(mustRead(meta/"staging/staging.txt"));
+        istringstream keys(mustRead(meta/"staging/objects.txt"));
+        while (getline(in,line)) {
+            require(line.size()>1 && (line[0]=='+' || line[0]=='-'),"Bad index.");
+            string name=line.substr(1), key;
+            checkFile(name);
+            require(!stage.add.count(name) && !stage.remove.count(name),"Duplicate staged file.");
+            if (line[0]=='-') stage.remove.insert(name);
+            else {
+                require(bool(getline(keys,key)),"Missing staged object.");
+                validId(key);
+                stage.add[name]=key;
+            }
+        }
+        require(!getline(keys,line),"Unexpected staged object.");
+        istringstream connections(mustRead(meta/"remotes.txt"));
+        while (getline(connections,line)) {
+            size_t pos=line.find(' ');
+            require(pos!=string::npos,"Bad remote record.");
+            checkName(line.substr(0,pos));
+            checkText(line.substr(pos+1));
+            remotes[line.substr(0,pos)]=line.substr(pos+1);
+        }
+    } catch (...) {
+        if (lockFd>=0) close(lockFd);
+        throw;
+    }
+}
+
+Repo::~Repo() { close(lockFd); }
+
+Names Repo::ids() const {
+    Names result;
+    for (const auto& entry : fs::directory_iterator(meta/"commits")) {
+        string key=entry.path().filename().string();
+        validId(key);
+        result.insert(key);
+    }
+    return result;
+}
+
+Id Repo::resolve(const Id& prefix) const {
+    Id match;
+    if (!prefix.empty()) for (const auto& id : ids()) {
+        if (id.rfind(prefix,0)!=0) continue;
+        require(match.empty(),"Ambiguous commit id.");
+        match=id;
+    }
+    require(!match.empty(),"No commit with that id exists.");
+    return match;
+}
+
+Edges Repo::graph(vector<Id> todo) const {
+    Edges edges;
+    while (!todo.empty()) {
+        Id v=todo.back();
+        todo.pop_back();
+        if (edges.count(v)) continue;
+        auto ps=load(v).parents();
+        todo.insert(todo.end(),ps.begin(),ps.end());
+        edges.emplace(v,std::move(ps));
+    }
+    checkAcyclic(edges);
+    return edges;
+}
+
+void Repo::saveIndex(Batch& batch,const Index& next) const {
+    string names, keys;
+    for (const auto& [name,id] : next.add) {
+        names+="+"+name+"\n";
+        keys+=id+"\n";
+    }
+    for (const auto& name : next.remove) names+="-"+name+"\n";
+    batch.put(meta/"staging/staging.txt",names);
+    batch.put(meta/"staging/objects.txt",keys);
+}
+
+void Repo::saveRemotes() const {
+    string data;
+    for (const auto& [name,path] : remotes) data+=name+" "+path+"\n";
+    install(meta/"remotes.txt",data);
+}
+
+void Repo::setRef(Batch& batch,const string& name,const Id& id) const {
+    checkName(name,true);
+    fs::path path=meta/"branches"/name;
+    if (name.find('/')!=string::npos) fs::create_directories(path.parent_path());
+    batch.put(path,id+"\n");
+}
+
+void Repo::planFiles(Batch& batch,const Tree& from,const Tree& to,bool reset) const {
+    Names paths;
+    for (const auto& f : from) paths.insert(f.first);
+    for (const auto& f : to) paths.insert(f.first);
+    for (const auto& name : paths) {
+        Id old=lookup(from,name), next=lookup(to,name);
+        if (old==next && !reset) continue;
+        auto disk=read(dir/name);
+        Bytes value=next.empty()?nullopt:Bytes(blob(next));
+        if (disk==value) continue;
+        if (old.empty())
+            require(!disk || (reset && stage.add.count(name)),
+                    "There is an untracked file in the way; delete it, or add and commit it first.");
+        else if (!reset)
+            require(disk && *disk==blob(old),"Local modification would be overwritten: "+name);
+        batch.put(dir/name,std::move(value));
+    }
+}
+} // namespace gitlet

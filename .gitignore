@@ -1,0 +1,5 @@
+/gitlet
+/test_graph
+.gitlet/
+.DS_Store
+__pycache__/

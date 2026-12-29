@@ -1,0 +1,129 @@
+#include "merge.hpp"
+#include <ctime>
+#include <iostream>
+
+namespace gitlet {
+using namespace std;
+
+Commit snapshot(const Repo& repo, const string& message, Tree files, const Id& second) {
+    checkText(message);
+    return {repo.head(),second,to_string(time(nullptr)),message,repo.current,std::move(files)};
+}
+
+static string marked(Repo& r, const Id& a, const Id& b) {
+    auto side=[&](const Id& id) {
+        string s=id.empty()?"":r.blob(id);
+        require(s.find('\0')==string::npos,"Cannot mark a binary conflict.");
+        if (!s.empty() && s.back()!='\n') s+='\n';
+        return s;
+    };
+    return "<<<<<<< HEAD\n"+side(a)+"=======\n"+side(b)+">>>>>>>\n";
+}
+
+void merge(Repo& r, const string& name, bool markers, bool preview) {
+    require(r.refs.count(name),"A branch with that name does not exist.");
+    require(name!=r.current,"Cannot merge a branch with itself.");
+    require(preview || r.stage.empty(),"You have uncommitted changes.");
+    const Id a=r.head(), b=r.refs.at(name);
+    auto split=splitPoint(r.graph({a,b}),a,b);
+    cout<<"base "<<split.id<<"  distances "<<split.left<<"/"<<split.right
+        <<"  candidates "<<split.candidates<<"\n";
+    if (split.id==b) {
+        cout<<"Given branch is an ancestor of the current branch.\n";
+        return;
+    }
+    Tree base=r.load(split.id).files, left=r.load(a).files, right=r.load(b).files;
+    Batch tx;
+    if (split.id==a) {
+        if (preview) { cout<<"fast-forward to "<<b<<"\n"; return; }
+        r.planFiles(tx,left,right);
+        r.setRef(tx,r.current,b);
+        tx.apply();
+        cout<<"Current branch fast-forwarded.\n";
+        return;
+    }
+    Tree result;
+    Names paths;
+    for (auto tree : {&base,&left,&right})
+        for (const auto& f : *tree) paths.insert(f.first);
+    size_t conflicts=0;
+    for (const auto& path : paths) {
+        Id o=lookup(base,path), x=lookup(left,path), y=lookup(right,path);
+        Choice pick=choose(o,x,y);
+        Id value=x;
+        string action="same";
+        if (pick==Choice::Ours) action="ours";
+        if (pick==Choice::Theirs) { action="theirs"; value=y; }
+        if (pick==Choice::Conflict) {
+            ++conflicts;
+            action="conflict";
+            value=y; // course policy
+            if (markers && !preview) {
+                auto bytes=marked(r,x,y);
+                r.storeBlob(bytes);
+                value=digest(bytes);
+            }
+        }
+        if (!value.empty()) result[path]=value;
+        if (preview || pick==Choice::Conflict)
+            cout<<action<<"  "<<path<<"\n";
+    }
+    if (preview) return;
+    r.planFiles(tx,left,result);
+    auto c=snapshot(r,"Merged "+name+" into "+r.current+".",std::move(result),b);
+    Id next=r.storeCommit(c);
+    r.setRef(tx,r.current,next);
+    tx.apply();
+    cout<<"merge "<<next<<"  parents "<<a<<" "<<b<<"\n";
+    if (conflicts) cout<<(markers?"Encountered a merge conflict.":"Conflict policy: theirs.")<<"\n";
+}
+
+// Transfer the full reachable closure, including second parents. Destination
+// names are published only after checking the bytes of existing objects.
+static void transfer(const Repo& src, Repo& dst, const Edges& edges) {
+    unordered_set<Id> seen;
+    for (const auto& [key, ps] : edges) {
+        Commit c=src.load(key);
+        for (const auto& [file, id] : c.files)
+            if (seen.insert(id).second) dst.storeBlob(src.blob(id));
+        dst.storeCommit(c);
+    }
+}
+
+void syncRemote(Repo& r, const string& cmd, const string& remote, const string& branch) {
+    checkName(remote);
+    checkName(branch);
+    require(r.remotes.count(remote),"A remote with that name does not exist.");
+    fs::path meta=fs::absolute(r.remotes.at(remote)).lexically_normal();
+    if (meta.filename().empty()) meta=meta.parent_path();
+    require(meta.filename()==".gitlet" && fs::is_directory(fs::symlink_status(meta)),
+            "Remote directory not found.");
+    require(!fs::equivalent(meta,r.meta),"Cannot sync a repository with itself.");
+    Repo other(meta.parent_path());
+    Batch tx;
+    if (cmd=="push") {
+        auto edges=r.graph({r.head()});
+        require(!other.refs.count(branch) || edges.count(other.refs.at(branch)),
+                "Please pull down remote changes before pushing.");
+        transfer(r,other,edges);
+        if (other.current==branch) {
+            require(other.stage.empty(),"Remote index is not empty.");
+            other.planFiles(tx,other.load(other.head()).files,r.load(r.head()).files);
+        }
+        other.setRef(tx,branch,r.head());
+        tx.apply();
+        cout<<"pushed "<<r.head()<<" -> "<<remote<<"/"<<branch<<"\n";
+    } else {
+        require(other.refs.count(branch),"That remote does not have that branch.");
+        string name=remote+"/"+branch;
+        Id id=other.refs.at(branch);
+        require(r.current!=name,"Switch off the tracking branch before fetching.");
+        transfer(other,r,other.graph({id}));
+        r.setRef(tx,name,id);
+        tx.apply();
+        r.refs[name]=id;
+        cout<<"fetched "<<name<<" "<<id<<"\n";
+        if (cmd=="pull") merge(r,name);
+    }
+}
+} // namespace gitlet
