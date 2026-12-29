@@ -40,6 +40,13 @@ static void suspendMerge(const Repo& r, Batch& tx, const Tree& before, const Tre
         next.remove.insert(name);
         pending.touched.insert(name);
     }
+    // Even if an existing untracked file equals the incoming content, an
+    // abort must not silently delete it. Require the pre-merge snapshot here.
+    for (const auto& file : pending.touched) {
+        Bytes original;
+        if (before.count(file)) original=r.blob(before.at(file));
+        require(read(r.dir/file)==original,"Merge would claim local changes: "+file);
+    }
     r.saveIndex(tx,next);
     tx.put(r.meta/"MERGE",pending.encode());
     tx.apply();

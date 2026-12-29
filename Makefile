@@ -28,7 +28,7 @@ demo: gitlet
 	python3 tools/demo.py
 
 clean:
-	$(RM) gitlet test_graph test_lines bench_graph gitlet_fault
+	$(RM) gitlet test_graph test_lines bench_graph gitlet_fault test_mirror
 
 .PHONY: bench
 bench_graph: tools/bench.cpp src/store.cpp src/store.hpp src/graph.hpp
@@ -36,3 +36,14 @@ bench_graph: tools/bench.cpp src/store.cpp src/store.hpp src/graph.hpp
 
 bench: bench_graph
 	./bench_graph
+
+.PHONY: mirror
+test_mirror: tests/mirror.cpp src/lines.cpp src/lines.hpp
+	$(CXX) $(CXXFLAGS) -Isrc tests/mirror.cpp src/lines.cpp -o $@
+
+mirror: test_mirror
+	node tests/mirror.cjs
+
+.PHONY: lab
+lab: gitlet
+	python3 tools/conflict.py

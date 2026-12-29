@@ -35,6 +35,7 @@ void checkName(const std::string& name, bool tracking = false);
 void checkText(const std::string& text);
 Id digest(std::string_view data);
 Id lookup(const Tree& t, const std::string& key);
+bool unfinishedWrite(const fs::path& p);
 Bytes read(const fs::path& p);
 std::string mustRead(const fs::path& p);
 

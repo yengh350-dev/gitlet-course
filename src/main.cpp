@@ -167,6 +167,7 @@ static void verify(const Repo& r) {
     for (const auto& [name,id] : r.refs) require(graph.count(id),"Dangling branch.");
     for (const auto& [name,id] : r.stage.add) r.blob(id);
     for (const auto& e : fs::directory_iterator(r.meta/"blobs")) {
+        if (unfinishedWrite(e.path())) continue;
         auto id=e.path().filename().string();
         r.blob(id);
         blobs.insert(id);

@@ -74,6 +74,11 @@ string mustRead(const fs::path& p) {
     return std::move(*data);
 }
 
+bool unfinishedWrite(const fs::path& p) {
+    auto name=p.filename().string();
+    return name.size()==15 && name.rfind(".writing-",0)==0;
+}
+
 static void install(const fs::path& p, const Bytes& data) {
     if (!data) { fs::remove(p); return; }
     string tmp = (p.parent_path()/".writing-XXXXXX").string();
@@ -318,7 +323,7 @@ Repo::Repo(const fs::path& folder) : dir(fs::absolute(folder)), meta(dir/".gitle
         checkName(current,true);
         for (auto& e : fs::recursive_directory_iterator(meta/"branches")) {
             require(!e.is_symlink(),"Invalid branch link.");
-            if (e.is_directory()) continue;
+            if (e.is_directory() || unfinishedWrite(e.path())) continue;
             string name = e.path().lexically_relative(meta/"branches").generic_string();
             checkName(name,true);
             refs[name]=singleLine(e.path());
@@ -378,6 +383,7 @@ Repo::~Repo() { close(lockFd); }
 Names Repo::ids() const {
     Names result;
     for (const auto& entry : fs::directory_iterator(meta/"commits")) {
+        if (unfinishedWrite(entry.path())) continue;
         string key=entry.path().filename().string();
         validId(key);
         result.insert(key);

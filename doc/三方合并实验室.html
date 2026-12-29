@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gitlet · 三方合并实验室</title>
+<style>
+:root{--ink:#142f35;--muted:#50656a;--paper:#f5f5ee;--border:#c9d2cb;--a:#086957;--b:#354dae;--orange:#a54112;--mono:Menlo,Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;color:var(--ink);background:var(--paper);font:15px/1.55 "PingFang SC","Microsoft YaHei",sans-serif}
+main,header{width:min(1260px,94%);margin:auto}
+header,.row,.buttons,nav,.head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{height:66px;border-bottom:1px solid #b7c2bc}header b{font:bold 26px Georgia;display:flex;gap:10px;align-items:center}
+header span{font:13px var(--mono);letter-spacing:1.5px;color:var(--muted)}
+nav{gap:18px}button,select,textarea{font:inherit;color:inherit}button,select,a{cursor:pointer}
+a{color:#275d56;text-decoration:none}a:hover{text-decoration:underline}
+button,select{border:1px solid #b5c3bb;padding:7px 13px;background:#fffefa;border-radius:6px;font-size:14px}
+button:hover,select:hover{border-color:#086957;background:#ecf3eb}button:focus-visible,a:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #e9aa53;outline-offset:2px}
+h1{font-size:33px;margin:0 0 2px;letter-spacing:-1px}h2{font-size:18px;margin:0}
+p{margin:0;color:var(--muted)}.intro{margin:22px 0 19px}.buttons{justify-content:flex-start;gap:8px;flex-wrap:wrap}
+#samples{padding:4px;background:#e7ebe3;border-radius:9px;gap:1px}
+#samples button{background:none;border:0;font-weight:550;padding:8px 15px}
+#samples button[aria-pressed=true]{background:white;color:var(--a);box-shadow:0 1px 3px #1a352620}
+.cols{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+section,article,aside{background:#fffefa;border:1px solid var(--border);border-radius:10px;overflow:hidden;min-width:0}
+.head{padding:12px 17px;border-bottom:1px solid #e3e7de;flex-wrap:wrap}
+.head strong{display:flex;gap:9px;align-items:center;font-size:16px}.head small,code{font:13px var(--mono);color:var(--muted)}
+.label{font:600 13px var(--mono);border:1px solid currentColor;border-radius:5px;padding:1px 6px}
+.editor{display:flex;align-items:stretch;background:#fffefa}
+.nums,textarea,pre{font:15px/28px var(--mono),"PingFang SC","Microsoft YaHei";tab-size:4}
+.nums{text-align:right;background:#f5f6f1;color:#75847e;padding:12px 12px 0 8px;min-width:39px;white-space:pre;overflow:hidden;height:220px;user-select:none;font-size:13px}
+textarea{margin:0;border:0;border-radius:0;resize:none;flex:1;min-width:0;height:220px;white-space:pre;padding:12px 14px;overflow:auto;background:transparent;background-attachment:local}
+textarea:focus-visible{outline:2px solid #368f73;outline-offset:-2px}
+.cols section{border-top:3px solid #778784}.cols section:nth-child(2){border-top-color:var(--a)}.cols section:nth-child(3){border-top-color:var(--b)}
+.cols section:nth-child(2) strong{color:var(--a)}.cols section:nth-child(3) strong{color:var(--b)}
+.foot{padding:8px 13px;border-top:1px solid #e0e5dd;color:#506660;display:flex;justify-content:space-between;font-size:13px}
+.under{display:grid;grid-template-columns:1.36fr 1fr;gap:14px;margin:16px 0 14px}
+article .head{min-height:62px}.dark{color:#fff;background:#106451;border-color:#106451}.dark:hover{background:#0c5446;color:white}
+pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+#result{padding:13px 0;min-height:209px;max-height:510px;overflow:auto}
+#result pre{padding:0 15px 0 20px;border-left:4px solid transparent}
+#result .left{background:#e3f4eb;border-color:var(--a)}#result .right{background:#e9edff;border-color:var(--b)}
+#result .over{border-color:var(--orange);background:#fff0dc;padding:9px 15px 10px 20px}
+.over .row{color:var(--orange);font-weight:bold;margin-bottom:8px}
+.options{display:flex;gap:8px;flex-wrap:wrap}.options button{border-color:#d7af8b;padding:3px 10px}
+.legend{display:flex;gap:16px;flex-wrap:wrap;align-items:center;font-size:13px;color:var(--muted);margin:0 0 10px}
+.legend span::before{content:'';display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--a);margin-right:6px}
+.legend span:nth-child(2)::before{background:var(--b)}.legend span:nth-child(3)::before{background:var(--orange)}
+aside{padding:16px 20px;background:#16343a;color:#f7f8ef;border:0}
+aside p{color:#c0d8d3;font-size:14px}aside .row{margin-bottom:8px}aside select{color:#e7ffef;background:#1b4647;border-color:#557878;padding:4px 9px}
+#grid{overflow:auto;margin:12px 0 10px;max-height:340px}
+table{border-spacing:3px;margin:auto;width:100%;font:14px var(--mono);text-align:center}
+td,th{min-width:24px;height:26px;border-radius:3px}td{background:#25474c;color:#b8d1cf}th{font-weight:normal;color:#d7ebe2}
+td.match{background:#35675f;color:#e0fbe8}td.hit{background:#a3e3bf;color:#123a30;font-weight:bold}td:hover{box-shadow:inset 0 0 0 2px #f5b980}
+#matrixInfo{color:#d8ede6;min-height:22px;font-size:13px}
+#status{font-size:14px;font-weight:bold;color:var(--orange)}.decision{font-size:13px;color:#785023}
+details{border-top:1px solid var(--border);padding:14px 2px 25px}summary{cursor:pointer;font-weight:600}details p{margin:9px 0;max-width:900px}
+#feedback{min-height:22px;margin-bottom:6px;font-size:14px}
+@media(max-width:970px){.intro{align-items:flex-start;flex-direction:column}.cols{gap:8px}.head{padding:10px}.head small{display:none}.nums,textarea,pre{font-size:13px}.nums{min-width:25px;padding-right:7px}textarea{padding-left:8px}.under{grid-template-columns:1fr}aside table{max-width:590px}}
+@media(max-width:720px){.cols{grid-template-columns:1fr}header span{display:none}header{height:58px}nav{gap:12px}nav a{font-size:13px}.head small{display:inline}.intro h1{font-size:26px}#samples button{padding:6px 9px;font-size:13px}.intro{margin:16px 0}.nums,textarea{height:170px}.row,.head{flex-wrap:wrap}.legend{gap:12px}.over .row{gap:6px}.foot{padding:7px 10px}.under{margin-top:10px}}
+</style>
+<header>
+ <b><svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><path d="M7 5v22M24 7c0 10-17 7-17 17" stroke="#116754" stroke-width="3" fill="none"/><g fill="#116754"><circle cx="7" cy="5" r="4"/><circle cx="7" cy="26" r="4"/></g><circle cx="24" cy="6" r="4" fill="#425cb6"/></svg>Gitlet</b>
+ <span>MERGE LAB　 /　 02</span>
+ <nav><a href="课表协作回放.html">查看提交图 ↗</a><button id="reset">重置示例</button></nav>
+</header>
+<main>
+<div class="row intro"><div><h1>三方合并实验室</h1><p>编辑任意一栏，观察哪些修改能合在一起。所有计算在本页完成。</p></div><div id="samples" class="buttons" aria-label="示例"></div></div>
+<div class="cols">
+<section><div class="head"><strong><span class="label">O</span>共同底稿</strong><small>BASE</small></div><div class="editor"><div class="nums" aria-hidden="true"></div><textarea id="base" aria-label="共同底稿" spellcheck="false"></textarea></div><div class="foot"><span>比较起点</span><span id="meta0"></span></div></section>
+<section><div class="head"><strong><span class="label">A</span>本地版本</strong><small>HEAD</small></div><div class="editor"><div class="nums" aria-hidden="true"></div><textarea id="ours" aria-label="本地版本" spellcheck="false"></textarea></div><div class="foot"><span>相对底稿</span><span id="meta1"></span></div></section>
+<section><div class="head"><strong><span class="label">B</span>对方版本</strong><small>OTHER</small></div><div class="editor"><div class="nums" aria-hidden="true"></div><textarea id="theirs" aria-label="对方版本" spellcheck="false"></textarea></div><div class="foot"><span>相对底稿</span><span id="meta2"></span></div></section>
+</div>
+<div class="under">
+<article><div class="head"><h2>合并结果</h2><span id="status" role="status"></span><div class="buttons"><button id="copy">复制文本</button><button class="dark" id="save">导出 .txt</button></div></div>
+<div id="result"></div>
+<div class="foot"><span>选择冲突区的版本后，可重新选择</span><span id="size"></span></div>
+</article>
+<aside><div class="row"><h2>最长公共子序列</h2><select id="side" aria-label="选择比较对象"><option value="1">底稿 × 本地</option><option value="2">底稿 × 对方</option></select></div>
+<p id="explain"></p><div id="grid"></div><div id="matrixInfo"></div></aside>
+</div>
+<div class="row"><div class="legend"><span>本地修改</span><span>对方修改</span><span>重叠修改</span></div><p id="feedback" role="status"></p></div>
+<details><summary>如何读矩阵与合并结果</summary>
+<p>左侧行号对应共同底稿，顶部列号对应所选版本。每格表示两个前缀能按原顺序保留的最大行数。相同的行取左上角加一，不同的行取上方与左方的较大值。亮色格子是分治算法选中的公共行。把指针放在数字上，能看到该格对应的两行内容。</p>
+<p>两边分别与底稿对齐。各自占用不同底稿区间的修改可以拼接，同一空隙插入不同内容需要决定顺序。发生重叠时可以逐处选用本地、对方或底稿。未决定就导出会保留三方标记。任意输入发生变化会重新计算并清除选择。</p>
+<p>为方便观察，矩阵仅在两端均不超过 14 行时完整显示。网页按 LF 换行，每栏最多 500 行、60,000 个字符。命令行使用 C++17 实现，保留原始换行。网页独立用 JavaScript 演算，不读取仓库。</p></details>
+</main>
+<script>
+'use strict';
+function split(t){return t.match(/[^\n]*\n|[^\n]+$/g)||[]}
+function script(a,b){
+ const pairs=[];
+ function row(s,t,u,v,back){
+  let r=new Int32Array(v-u+1);
+  for(let i=0;i<t-s;i++){
+   let diag=0;
+   for(let j=1;j<=v-u;j++){
+    const old=r[j];
+    r[j]=a[back?t-1-i:s+i]===b[back?v-j:u+j-1]?diag+1:Math.max(old,r[j-1]);diag=old;
+   }
+  }
+  return r;
+ }
+ function solve(s,t,u,v){
+  while(s<t&&u<v&&a[s]===b[u])pairs.push([s++,u++]);
+  let tail=0;
+  while(s<t&&u<v&&a[t-1]===b[v-1]){t--;v--;tail++}
+  if(s<t&&u<v){
+   if(t-s===1){
+    for(let j=u;j<v;j++)if(a[s]===b[j]){pairs.push([s,j]);break}
+   }else{
+    let mid=s+Math.floor((t-s)/2),cut=u,best=0;
+    const f=row(s,mid,u,v,false),g=row(mid,t,u,v,true);
+    for(let k=0;k<=v-u;k++)if(f[k]+g[v-u-k]>best){best=f[k]+g[v-u-k];cut=u+k}
+    solve(s,mid,u,cut);solve(mid,t,cut,v);
+   }
+  }
+  for(let k=0;k<tail;k++)pairs.push([t+k,v+k]);
+ }
+ solve(0,a.length,0,b.length);
+ let x=0,y=0,edits=[];
+ for(let [i,j] of [...pairs,[a.length,b.length]]){
+   if(i!==x||j!==y)edits.push({s:x,t:i,u:y,v:j});
+   x=i+1;y=j+1;
+ }
+ return {edits,pairs};
+}
+function plan(base,left,right){
+ const texts=[base,left,right].map(split),[o,a,b]=texts;
+ const plans=[null,script(o,a),script(o,b)];
+ const seq=[1,2].flatMap(k=>plans[k].edits.map(e=>({...e,k}))).sort((x,y)=>x.s-y.s||x.t-y.t);
+ let chunks=[],at=0;
+ function same(t){if(t)chunks.push({kind:'same',text:t})}
+ for(let i=0;i<seq.length;){
+  let {s,t}=seq[i],j=i+1;
+  while(j<seq.length&&(seq[j].s<t||(s===t&&seq[j].s===s&&seq[j].t===s))){t=Math.max(t,seq[j++].t)}
+  same(o.slice(at,s).join(''));
+  function take(k){
+   let p=s,str='';
+   for(let h=i;h<j;h++)if(seq[h].k===k){
+    let e=seq[h];str+=o.slice(p,e.s).join('')+texts[k].slice(e.u,e.v).join('');p=e.t;
+   }
+   return str+o.slice(p,t).join('');
+  }
+  const vals=[o.slice(s,t).join(''),take(1),take(2)], [z,l,r]=vals;
+  if(l===r)same(l);
+  else if(r===z)chunks.push({kind:'left',text:l});
+  else if(l===z)chunks.push({kind:'right',text:r});
+  else chunks.push({kind:'over',vals,s,t});
+  at=t;i=j;
+ }
+ same(o.slice(at).join(''));
+ return {texts,plans,chunks};
+}
+function output(chunks){
+ const term=s=>!s||s.endsWith('\n')?s:s+'\n';
+ let text='';
+ for(const c of chunks){
+  if(c.kind!=='over')text+=c.text;
+  else if(c.pick!=null)text+=c.vals[c.pick];
+  else text=term(text)+'<<<<<<< HEAD\n'+term(c.vals[1])+'||||||| BASE\n'+term(c.vals[0])+'=======\n'+term(c.vals[2])+'>>>>>>> OTHER\n';
+ }
+ return text;
+}
+// End of pure merge functions.
+const $=s=>document.querySelector(s), fields=[...document.querySelectorAll('textarea')];
+const original='课程　数据结构\n时间　08:00\n周次　第 12 周\n教室　R201\n班级　01 班\n备注　带教材\n';
+const cases=[
+['局部冲突',original,original.replace('08:00','09:30').replace('R201','R305'),original.replace('R201','R402').replace('带教材','带电脑')],
+['自动合并',original,original.replace('08:00','09:30'),original.replace('R201','R402')],
+['同位插入','签到\n上机\n提交\n','签到\n复习队列\n上机\n提交\n','签到\n讲解实验\n上机\n提交\n'],
+['多处冲突',original,original.replace('08:00','09:30').replace('R201','R305'),original.replace('08:00','10:00').replace('R201','R402')]
+];
+let current=0,state;
+function tag(name,content='',cls=''){const e=document.createElement(name);e.textContent=content;e.className=cls;return e}
+function sample(i){
+ current=i;fields.forEach((f,k)=>{f.value=cases[i][k+1];f.scrollTop=0});
+ [...$('#samples').children].forEach((el,j)=>el.setAttribute('aria-pressed',String(i===j)));
+ refresh();
+}
+function renderResult(){
+ let box=$('#result'),n=0,m=0;box.replaceChildren();
+ for(let c of state.chunks){
+  if(c.kind!=='over'){
+    if(c.text)box.append(tag('pre',c.text,c.kind));
+    else box.append(tag('pre',c.kind==='left'?'［本地删除］':'［对方删除］',c.kind+' decision'));
+    continue;
+  }
+  n++;let card=tag('div','','over'),head=tag('div','','row');
+  const loc=c.s===c.t?'插入位置 '+(c.s+1):'底稿第 '+(c.s+1)+(c.t>c.s+1?'–'+c.t:'')+' 行';
+  head.append(tag('span','冲突 '+n+'　'+loc));card.append(head);
+  if(c.pick==null){
+   m++;const buttons=tag('div','','options');
+   for(let k of [1,2,0]){
+    const btn=tag('button',['用底稿','用本地','用对方'][k]);btn.onclick=()=>{c.pick=k;renderResult()};buttons.append(btn);
+    card.append(tag('pre',['O　','A　','B　'][k]+(c.vals[k]||'（空）')));
+   }
+   head.append(buttons);
+  }else{
+   let undo=tag('button','重新选择');undo.onclick=()=>{delete c.pick;renderResult()};
+   head.append(undo);card.append(tag('pre',c.vals[c.pick]||'（空）'));
+  }
+  box.append(card);
+ }
+ if(!state.chunks.length)box.append(tag('pre','空文件','decision'));
+ $('#status').textContent=m?m+' 处待处理':n?'已解决 '+n+' 处冲突':'无冲突';
+ $('#status').style.color=m?'var(--orange)':'var(--a)';
+ $('#size').textContent=split(output(state.chunks)).length+' 行'+(m?'（含冲突标记）':'');
+ $('#feedback').textContent='';
+}
+function drawMatrix(){
+ const k=Number($('#side').value),a=state.texts[0],b=state.texts[k],pairs=state.plans[k].pairs;
+ const g=$('#grid'),info=$('#matrixInfo');g.replaceChildren();
+ $('#explain').textContent='保留 '+pairs.length+' 行，删除 '+(a.length-pairs.length)+' 行，插入 '+(b.length-pairs.length)+' 行。';
+ info.textContent='亮色格为选中的公共行，右下角为子序列长度。';
+ if(Math.max(a.length,b.length)>14){info.textContent='超过 14 行，已隐藏矩阵。合并仍有效。';return}
+ const grid=tag('table'),hit=new Set(pairs.map(([i,j])=>(i+1)+','+(j+1)));
+ grid.setAttribute('aria-label','前缀最长公共子序列长度');
+ const r=grid.insertRow();r.append(tag('th','O'));for(let j=0;j<=b.length;j++)r.append(tag('th',j));
+ let d=Array(b.length+1).fill(0);
+ for(let i=0;i<=a.length;i++){
+  const tr=grid.insertRow();tr.append(tag('th',i));let diag=0;
+  for(let j=0;j<=b.length;j++){
+   const old=d[j],match=i&&j&&a[i-1]===b[j-1];
+   if(i&&j)d[j]=match?diag+1:Math.max(d[j],d[j-1]);diag=old;
+   const td=tag('td',d[j],hit.has(i+','+j)?'hit':match?'match':'');
+   if(i&&j)td.onmouseenter=()=>{info.textContent='第 '+i+' 行与第 '+j+' 行　'+a[i-1].trim()+(match?' ＝ ':' ≠ ')+b[j-1].trim()};
+   tr.append(td);
+  }
+ }
+ grid.onmouseleave=()=>info.textContent='亮色格为选中的公共行，右下角为子序列长度。';g.append(grid);
+}
+function refresh(){
+ const values=fields.map(f=>f.value);
+ const over=values.some(v=>v.length>60000||split(v).length>500);
+ $('#copy').disabled=$('#save').disabled=over;
+ if(over){
+  state=null;$('#result').replaceChildren();$('#grid').replaceChildren();$('#matrixInfo').textContent='';
+  $('#status').textContent='每栏限 500 行、60,000 字符';$('#explain').textContent='请缩短输入。';
+  fields.forEach((f,k)=>{f.style.backgroundImage='none';f.previousElementSibling.textContent='';$('#meta'+k).textContent='—'});return;
+ }
+ state=plan(...values);
+ fields.forEach((f,k)=>{
+  const lines=state.texts[k],s=state.plans[k];
+  const nums=f.previousElementSibling;
+  nums.textContent=Array.from({length:lines.length},(_,j)=>j+1).join('\n')+'\n ';nums.scrollTop=f.scrollTop;
+  $('#meta'+k).textContent=k?s.edits.length+' 处编辑':lines.length+' 行';
+  if(k){
+   const color=k===1?'#e3f4eb':'#e9edff';
+   f.style.backgroundImage=s.edits.filter(e=>e.v>e.u).map(e=>'linear-gradient(transparent '+(12+28*e.u)+'px,'+color+' '+(12+28*e.u)+'px '+(12+28*e.v)+'px,transparent '+(12+28*e.v)+'px)').join(',')||'none';
+  }
+ });
+ renderResult();drawMatrix();
+}
+cases.forEach(([name],i)=>{const b=tag('button',name);b.onclick=()=>sample(i);$('#samples').append(b)});
+fields.forEach(f=>{f.oninput=refresh;f.onscroll=()=>f.previousElementSibling.scrollTop=f.scrollTop});
+$('#side').onchange=()=>{if(state)drawMatrix()};$('#reset').onclick=()=>sample(current);
+$('#copy').onclick=async()=>{
+ try{await navigator.clipboard.writeText(output(state.chunks));$('#feedback').textContent='文本已复制。'}
+ catch{$('#feedback').textContent='浏览器未允许复制，请使用导出按钮。'}
+};
+$('#save').onclick=()=>{
+ const url=URL.createObjectURL(new Blob([output(state.chunks)],{type:'text/plain;charset=utf-8'}));
+ const a=tag('a');a.href=url;a.download='merged.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
+};
+sample(0);
+</script>
+</html>
